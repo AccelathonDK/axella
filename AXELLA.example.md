@@ -272,8 +272,10 @@ The owner may not open the dashboard until late in the day, so a digest must nev
   days (skip `_trial/` and `-p0` files except for P0 items). Every P0/P1/P2/open/wait item in them that is still
   unhandled is repeated in this digest.
 - Unhandled = not "done" and not currently "snoozed" in state/actions.json, AND the owner has not dealt with it since
-  `first_seen`: for mail, no reply/forward from them in that thread (check Sent) and the message not moved/deleted; for
+  `first_seen`: for mail, no reply/forward from them in that thread (check Sent) and the message not deleted; for
   WhatsApp/iMessage/SMS, no message from them in that chat after `first_seen`; for waiting-for, still no reply to them.
+  A mail moved to a folder – also through a filing suggestion – is NOT dealt with: it can be filed and still need an
+  answer, so its P0/P1/P2/open/wait item stays (keep its id; the message is now in that folder, not the inbox).
   Items dealt with this way are simply left out (Axella never writes state/actions.json); count them in the intro,
   e.g. "3 earlier items answered since 07:30."
 - Urgent items found by the P0 checks: before writing the .json, look again for `-p0` sidecars written today –

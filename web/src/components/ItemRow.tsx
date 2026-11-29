@@ -366,6 +366,11 @@ export function ActionBar({ it, handled, onCal, onPreview, onLeave, api, draftTe
     }
   }
   const vis: React.ReactNode[] = []
+  // a filing suggestion: Move to … comes first – also in the item sheet, where the reply box would otherwise take its place
+  const fileFirst = sec === 'file' && canFile && !handled && inSheet && canReply && sendPhase === 'idle'
+  if (fileFirst)
+    vis.push(<Button key="file" size="pill" onClick={() => actions.file()} disabled={!!busy}>{spin('file', FolderInput)}Move to {it.file_to}</Button>,
+      <Button key="filepick" size="pill" variant="outline" onClick={() => setPick(true)} disabled={!!busy}><FolderInput />{lbl('Other folder', true)}</Button>)
   if (inSheet && canReply && !handled)
     vis.push(<SendButton key="send" to={rcpt ? recipientLabel(rcpt.to, rcpt.cc, rcpt.bcc) : toName} disabled={!!busy || !draftText?.trim() || attBusy || (!!rcpt && !rcpt.to.length)} onSend={() => actions.send()} onPhase={setSendPhase} swipeRef={sprint?.swipeSend}
       blocked={/\[[^\]\n]{3,}\]/.test(draftText || '') ? 'Not sent – Axella left a choice in [ … ]. Pick one above (or edit the text), then send.' : undefined} />)

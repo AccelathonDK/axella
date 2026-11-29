@@ -21,10 +21,11 @@ import type { Item } from '@/lib/types'
 import { cn, isoDate, keepToasts } from '@/lib/utils'
 import { RecipientField, validAddress, type Person } from '@/components/Recipients'
 import { AssistPanel, type AssistTarget } from '@/components/Assist'
+import { ReplyLangToggle, ReplyTheirs, TranslateBar, TranslatedMail, TranslateMenu, setAlways, useMailTranslation, useReplyTranslation, type TranslateInfo } from '@/components/Translate'
 
 interface ChatMsg { at?: string; from_me: boolean; sender?: string | null; text: string; media?: number }
 interface ChatPreview { chat: { name?: string; group: boolean; last_at?: string; messages: ChatMsg[] } | null; window_hours?: number; export_ok: boolean; export_error?: string | null }
-interface Preview { subject: string; from: string; date: string; mailbox: string; attachments: string[]; body: string; truncated: boolean; html?: string | null; remote?: boolean; pics?: boolean; pics_always?: boolean }
+interface Preview { subject: string; from: string; date: string; mailbox: string; attachments: string[]; body: string; truncated: boolean; html?: string | null; remote?: boolean; pics?: boolean; pics_always?: boolean; translate?: TranslateInfo }
 
 const Label = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) =>
   <div className="mb-2 flex items-center gap-2"><span className="ax-label">{children}</span>{right && <span className="text-ink-3 ml-auto text-xs">{right}</span>}</div>
@@ -55,6 +56,13 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
   // a reply you typed survives closing the sheet (or an accidental Done) until it's sent or this tab is closed
   useEffect(() => { try { if (text.trim() && text.trim() !== (it.draft?.text || '').trim()) sessionStorage.setItem(KEEP, text); else sessionStorage.removeItem(KEEP) } catch { /* private mode */ } }, [text])
   const [zoom, setZoom] = useState<{ src: string; name: string } | null>(null)
+  // Translate mail: the mail in your language (bar / Translate ▾), the reply in theirs ("Reply in German")
+  const trSrc = it.found ? { file: it.found } : { account: it.account, message_id: it.message_id || undefined }
+  const tl = useMailTranslation(m?.translate, trSrc)
+  const ti = m?.translate
+  const theirLang = ti?.lang && ti.lang.code !== ti.target && !ti.blocked ? ti.lang.code : null
+  const rt = useReplyTranslation(KEEP + '-tr', trSrc, text, theirLang)
+  const [rtTab, setRtTab] = useState<'mine' | 'theirs'>('mine')
   // the first "[a / b]" Axella left in the draft: its options become buttons that put the chosen one in its place
   // options are split on "/" with or without spaces ("a / b", "status/price/first shipment")
   const choice = (() => {
@@ -78,7 +86,7 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
   </div>
   const [follow, setFollow] = useState(canReply && !it.found && !!it.draft?.text && ['p0', 'p1', 'p2', 'wait'].includes(it.section))
   const [days, setDays] = useState(3)
-  const [showMsg, setShowMsg] = useState(false)
+  const [showMsg, setShowMsg] = useState(true)        // the mail you answer is shown whole – the header still folds it away
   // To / Cc / Bcc: reply all by default – the sender (or Reply-To) on To, everyone else on the mail on Cc, never you
   const fallback: Person[] = it.from?.address && validAddress(it.from.address) ? [{ name: it.from.name, address: it.from.address }] : []
   const [to, setTo] = useState<Person[]>(fallback), [cc, setCc] = useState<Person[]>([]), [bcc, setBcc] = useState<Person[]>([])
@@ -106,7 +114,7 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
   const att = useAttachments()
   const [drag, setDrag] = useState(false)
   const wasHandled = useRef(handled)
-  useEffect(() => { if (handled && !wasHandled.current) { if (sprint) sprint.onHandled(); else onClose() } }, [handled, onClose])
+  useEffect(() => { if (handled && !wasHandled.current) { try { sessionStorage.removeItem(KEEP + '-tr') } catch { /* private mode */ } if (sprint) sprint.onHandled(); else onClose() } }, [handled, onClose])
   // the sprint's swipes (touch only, never on the text or a button): right = Send (with its countdown and Undo), left = Skip
   const swipeSend = useRef<(() => void) | null>(null)
   const sw = useRef({ x: 0, y: 0, id: -1, on: false }), [dx, setDx] = useState(0)
@@ -217,15 +225,25 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
                   {showBcc && <RecipientField label="Bcc" value={bcc} onChange={setBcc} autoFocus />}
                   {rcptNote && <div className="text-ink-3 border-b px-4 py-1.5 text-[12px]">{rcptNote}</div>}
                 </div>
+                {rt.s.on && !wide && <div role="tablist" className="flex gap-1 border-b px-3 pt-2 text-[13px]" data-reply-tabs="">
+                  {(['mine', 'theirs'] as const).map(k => <button key={k} role="tab" aria-selected={rtTab === k} onClick={() => setRtTab(k)}
+                    className={cn('-mb-px border-b-2 px-3 py-1.5 font-semibold', rtTab === k ? 'border-fjord text-ink' : 'text-ink-3 border-transparent')}>
+                    {k === 'mine' ? 'Yours' : (ti?.languages[rt.s.lang] || rt.s.lang)}</button>)}</div>}
+                <div className={cn(rt.s.on && wide && 'grid grid-cols-2')}>
                 <textarea ref={replyBox} aria-label="Reply" value={text} onChange={e => setText(e.target.value)} placeholder={'Write your reply to ' + (first || 'them') + '…'}
                   rows={Math.min(22, Math.max(9, text.split('\n').length + 2))}
-                  className="placeholder:text-ink-3 block min-h-[180px] w-full resize-y border-0 bg-transparent px-4 py-4 text-[16px] leading-[1.6] outline-none sm:min-h-[200px] sm:px-5" />
+                  className={cn('placeholder:text-ink-3 block min-h-[180px] w-full resize-y border-0 bg-transparent px-4 py-4 text-[16px] leading-[1.6] outline-none sm:min-h-[200px] sm:px-5', rt.s.on && !wide && rtTab !== 'mine' && 'hidden')} />
+                {rt.s.on && (wide || rtTab === 'theirs') && <ReplyTheirs r={rt} name={ti?.languages[rt.s.lang] || rt.s.lang} wide={wide} />}
+                </div>
                 <AttachList list={att.list} onRemove={att.remove} />
                 {choiceBox}
                 <div className="bg-bg-2/60 flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-4 py-2.5 text-[13px]">
                   <AttachButton onFiles={att.add} />
                   <button type="button" onClick={() => setAssist(a => !a)} aria-pressed={assist}
                     className={cn('inline-flex items-center gap-1.5 font-semibold hover:underline', assist ? 'text-fjord' : 'text-ink-2')}><Sparkles className="size-4" />Assistant</button>
+                  {ti && !ti.blocked && <ReplyLangToggle r={rt} languages={ti.languages} mine={ti.target} />}
+                  {rt.s.on && <label className="inline-flex items-center gap-1.5" data-reply-include="">
+                    <input type="checkbox" className="accent-fjord size-4" checked={rt.s.include} onChange={e => rt.setS(x => ({ ...x, include: e.target.checked }))} />Include my original below</label>}
                   {it.draft?.text && <span className="text-ink-3">Drafted by Axella</span>}
                   <BasedOn ids={it.draft?.kb} />
                   {edited && <button className="text-fjord font-semibold hover:underline" onClick={() => setText(it.draft!.text!)}>Undo my edits</button>}
@@ -276,14 +294,20 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
                       </div>}
                       {!!m.attachments.length && it.channel === 'mail' && it.account && it.message_id && <div className="mt-1.5">
                         <SaveToProject account={it.account} messageId={it.message_id} subject={m.subject} from={m.from.replace(/\s*<.*$/, '')} date={it.date || it.first_seen} attachments={m.attachments} /></div>}
-                      {msgOpen && m.html && !plain
+                      {msgOpen && m.translate && (tl.bar && !tl.tr ? <TranslateBar info={m.translate} t={tl} />
+                        : !(tl.tr && tl.show) && <div className="text-ink-3 mb-2 text-[12px]"><TranslateMenu info={m.translate} t={tl} /></div>)}
+                      {msgOpen && tl.err && <div className="text-destructive mb-2 text-[13px]">Couldn't translate: {tl.err}</div>}
+                      {msgOpen && tl.tr && <TranslatedMail subject={m.subject} t={tl} onAlways={(l, y) => setAlways(l, y, ti?.languages[l] || l)} />}
+                      {msgOpen && tl.tr && tl.show ? null
+                        : msgOpen && m.html && !plain
                         ? <MailFrame html={m.html} />
                         : <div className={cn('text-ink-2 mt-2 text-[14px] leading-relaxed break-words whitespace-pre-wrap', msgOpen ? 'max-h-[35vh] overflow-y-auto' : 'line-clamp-4')}>{m.body || '(no text)'}
                         {msgOpen && m.truncated && <div className="text-ink-3 mt-3 text-xs">… truncated</div>}</div>}
                       {msgOpen && m.html && <div className="text-ink-3 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] [&>button]:whitespace-nowrap">
+                        {m.html && !(tl.tr && tl.show) && <>
                         <button className={cn('hover:text-ink', !plain && 'text-ink font-semibold')} onClick={() => setPlain(false)}>As in Mail</button>
-                        <button className={cn('hover:text-ink', plain && 'text-ink font-semibold')} onClick={() => setPlain(true)}>Plain text</button>
-                        {!plain && m.remote && !it.safety && <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                        <button className={cn('hover:text-ink', plain && 'text-ink font-semibold')} onClick={() => setPlain(true)}>Plain text</button></>}
+                        {m.html && !plain && !(tl.tr && tl.show) && m.remote && !it.safety && <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                           {m.pics_always ? 'Pictures load for this sender' : m.pics ? 'Pictures fetched by the Mac mini' : 'Pictures from the internet are blocked'}
                           {!m.pics && <button className="text-fjord font-semibold hover:underline" onClick={() => setPics(true)}>Load pictures</button>}
                           {m.pics_always
@@ -321,7 +345,7 @@ export function ItemSheet({ it, handled, since, onClose, onCal, sprint }: { it: 
             </aside>
           </div>
           <div className="bg-card z-10 shrink-0 border-t px-4 pt-1 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:px-7 sm:pb-3 sm:pr-[calc(300px+1.75rem)]">
-            <ActionBar it={it} handled={handled} onCal={onCal} draftText={canReply ? text : undefined} rcpt={canReply ? { to, cc, bcc } : undefined} chatText={chatDraft ? text : undefined} onDraftSaved={onDraftSaved} attachments={att.ids} attBusy={att.busy}
+            <ActionBar it={it} handled={handled} onCal={onCal} draftText={canReply ? rt.final : undefined} rcpt={canReply ? { to, cc, bcc } : undefined} chatText={chatDraft ? text : undefined} onDraftSaved={onDraftSaved} attachments={att.ids} attBusy={att.busy}
               sprint={sprint ? { swipeSend, onScheduled: sprint.onScheduled } : undefined} />
           </div>
           {zoom && <Lightbox src={zoom.src} name={zoom.name} onClose={() => setZoom(null)} />}

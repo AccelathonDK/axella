@@ -357,6 +357,146 @@ def task_suggest(p):
         raise Bad(str(e))
 
 
+# ---------- Translate mail (translate.py): read it in your language, reply in theirs ----------
+import translate as _tr  # noqa: E402
+TRANSLATIONS = _tr.Store(STATE_DIR)
+
+
+def _person_language(login):
+    """The language translations go to: the owner's Axella language (Settings → About you), else English."""
+    lang = config().get('language') if _is_owner(login) else None
+    return lang if lang in _tr.LANGS else 'en'
+
+
+def _translate_block(account, addrs):
+    """Why this mail may not go to Claude for a translation, or None: a private (or hidden) contact. Protected
+    workplaces can be translated (the owner's choice, 22 Nov 2026) – only when tapped, counted apart in What leaves my home."""
+    if mail_privacy(addrs)[0]:
+        return 'private contact'
+    return None
+
+
+def _translate_protected(account, addrs):
+    return bool(profile.is_protected(account) or any(profile.is_protected(account, a) for a in addrs or []))
+
+
+def _mail_for_translate(p):
+    """(mail {subject, body, truncated}, account, addresses) – read with the same rules as showing it in the reader."""
+    try:
+        if p.get('file'):
+            tok = str(p['file'])[:500]
+            try:
+                rp = mailsearch._entry(tok)                 # the message file (NotDownloaded when Mail hasn't got it)
+                mail, account = mailsearch.read(tok), str((mailsearch._TOK.get(tok) or {}).get('account') or '')
+                addrs = mailsearch.addresses_of(rp)
+            except mailsearch.NotDownloaded as nd:
+                if not (nd.account and nd.mid):
+                    raise
+                mail, account = dict(message_preview(nd.account, nd.mid)), nd.account
+                addrs = re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', mail.get('from') or '')
+        else:
+            account, mid = str(p.get('account') or ''), str(p.get('message_id') or '')[:500]
+            if account not in config().get('accounts', {}):
+                raise Bad('account not allowed')
+            rp = mailsearch.path_for_mid(mid)
+            if rp:
+                mail = mailsearch.read(mailsearch._token({'path': rp, 'account': account, 'mid': mid}))
+                addrs = mailsearch.addresses_of(rp)
+            else:
+                mail = dict(message_preview(account, mid))
+                addrs = re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', mail.get('from') or '')
+    except mailsearch.SearchError as e:
+        raise Bad(str(e))
+    addrs = list(addrs or []) + re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', mail.get('from') or '')
+    return mail, account, addrs
+
+
+def translate_info(mail, account, addrs, login):
+    """For the reader: the mail's language (detected here), the person's language, why it can't be translated (if so),
+    and whether it opens translated ("Always translate …")."""
+    target = _person_language(login)
+    try:
+        lang = _tr.detect(mail.get('body'), mail.get('subject'))
+    except Exception:
+        lang = None
+    block = _translate_block(account, addrs)
+    # "Always translate" never sends a protected workplace's mail by itself – there it takes a tap each time
+    auto = bool(lang and not block and lang['code'] != target and lang['code'] in TRANSLATIONS.prefs(login)['always']
+                and not _translate_protected(account, addrs))
+    return {'lang': lang, 'target': target, 'target_name': _tr.LANGS[target], 'blocked': block, 'auto': auto,
+            'languages': _tr.LANGS}
+
+
+def mail_translate(p):
+    """Translate one mail for the person reading it (cached per mail text + language; 30 days)."""
+    login = p.get('_login', '')
+    target = str(p.get('target') or _person_language(login))
+    if target not in _tr.LANGS:
+        raise Bad('unknown language')
+    mail, account, addrs = _mail_for_translate(p)
+    block = _translate_block(account, addrs)
+    if block:
+        raise Bad("Can't translate – %s" % block)
+    lang = _tr.detect(mail.get('body'), mail.get('subject'))
+    source = lang['code'] if lang else 'auto'
+    if source == target:
+        raise Bad('This mail is already in %s' % _tr.LANGS[target])
+    k = TRANSLATIONS.key(mail.get('subject'), mail.get('body'), target)
+    hit = TRANSLATIONS.get(k)
+    if hit:
+        out, cached = hit, True
+    else:
+        models = RUNNER.load().get('models') or {}
+        try:
+            out = _tr.translate_mail(mail.get('subject'), mail.get('body'), source, target,
+                                     engine=lambda pr: _tr.run_claude(pr, model=models.get('compose') or 'sonnet'))
+        except _tr.TranslateError as e:
+            raise Bad(str(e))
+        out = dict(out, partial=bool(out.get('partial') or mail.get('truncated')), source=source)
+        TRANSLATIONS.put(k, out)
+        TRANSLATIONS.count('mail', _translate_protected(account, addrs))
+        cached = False
+    offer = TRANSLATIONS.manual(login, source) if source in _tr.LANGS and not p.get('auto') else False
+    return {'subject': out.get('subject'), 'body': out.get('body'), 'partial': bool(out.get('partial')), 'cached': cached,
+            'source': source, 'source_name': _tr.LANGS.get(source, 'its language'), 'target': target, 'target_name': _tr.LANGS[target],
+            'offer_always': offer}
+
+
+def reply_translate(p):
+    """The reply the person wrote, in the language of the mail it answers (the mail goes along for its register)."""
+    login = p.get('_login', '')
+    target = str(p.get('target') or '')
+    if target not in _tr.LANGS:
+        raise Bad('unknown language')
+    text = str(p.get('text') or '')
+    if len(text) > _tr.BODY_CAP:
+        raise Bad('the reply is too long to translate')
+    mail, account, addrs = _mail_for_translate(p)
+    block = _translate_block(account, addrs)
+    if block:
+        raise Bad("Can't translate – %s" % block)
+    if not text.strip():
+        return {'text': ''}
+    source = _person_language(login)
+    lang = _tr.detect(mail.get('body'), mail.get('subject'))
+    reg = _tr.register(mail.get('body'), lang['code'] if lang else target)      # found here – the mail itself stays home
+    models = RUNNER.load().get('models') or {}
+    try:
+        out = _tr.translate_reply(text, source, target, reg, _tr.first_name(mail.get('from')), profile.owner().get('first_name') or 'the owner',
+                                  engine=lambda pr: _tr.run_claude(pr, model=models.get('compose') or 'sonnet'))
+    except _tr.TranslateError as e:
+        raise Bad(str(e))
+    TRANSLATIONS.count('reply', _translate_protected(account, addrs))
+    return {'text': out, 'target': target, 'target_name': _tr.LANGS[target]}
+
+
+def translate_pref(p):
+    try:
+        return TRANSLATIONS.pref_action(p.get('_login', ''), str(p.get('act') or ''), str(p.get('lang') or ''))
+    except _tr.TranslateError as e:
+        raise Bad(str(e))
+
+
 def compose_assist(p):
     """The reply box's writing assistant (compose_assist.py): the mail being answered is read here with the same checks
     as for showing it (configured accounts, private/hidden contacts refused); a tool-less Claude call returns text."""
@@ -1624,6 +1764,14 @@ def outbound(days=7):
     claude = sorted(({'what': k, **v} for k, v in by.items()), key=lambda x: -x['count'])
     if assist:
         claude.append({'what': 'Writing assistant and task suggestions', 'count': assist})
+    try:
+        tc = TRANSLATIONS.counts_since(since)              # counts only – never subjects or addresses
+    except Exception:
+        tc = {'mail': 0, 'reply': 0}
+    if tc['mail'] or tc['reply']:
+        claude.append({'what': 'Translations: %d mail%s, %d repl%s%s' % (tc['mail'], '' if tc['mail'] == 1 else 's', tc['reply'], 'y' if tc['reply'] == 1 else 'ies',
+                                                                     ' – %d from protected workplaces' % tc['protected'] if tc.get('protected') else ''),
+                       'count': tc['mail'] + tc['reply']})
     # briefings: the searches and pages, from the runs' actual tool calls
     briefs = []
     for br in BRIEF.recent(since, limit=200):
@@ -1757,7 +1905,8 @@ def _config_update(change):
 # the same pattern as web/src/lib/data.ts isNoReply: "noreply", "payments-noreply", "do_not_reply", "bounces+1" …
 NO_REPLY = re.compile(r'^(?:[^@]*[-+._])?(no-?reply|no_reply|do-?not-?reply|do_not_reply|mailer-daemon|postmaster|bounces?|notifications?)(?:[-+._][^@]*)?@', re.I)
 SENDS = ('reply_send', 'mail_send', 'invite_respond', 'cal_invite_send', 'cal_invite_update', 'cal_invite_cancel', 'schedule_send', 'schedule_update', 'draft', 'draft_new', 'sms_send', 'compose', 'ask', 'report_save', 'report_check',
-         'report_send', 'report_preview', 'triage_act', 'task_suggest', 'compose_assist', 'note_save', 'note_todo')
+         'report_send', 'report_preview', 'triage_act', 'task_suggest', 'compose_assist', 'note_save', 'note_todo',
+         'mail_translate', 'reply_translate')
 
 
 LOG_LOCK = threading.Lock()                           # appends and the 90-day archiving never interleave
@@ -3319,9 +3468,11 @@ def private_payloads(inbox, seen, discreet):
             if not last or last <= seen.get(key, ''):
                 continue
             now_seen[key] = last
-            if r.get('last_from_me') or not (r.get('unread') or r.get('waiting')):
+            # a channel that knows what you read (Signal, WhatsApp, iMessage, Mail all do): only unread messages count –
+            # read on the phone before Axella saw it means no push. "Waiting for your answer" only where reads are unknown.
+            n = r.get('unread') if 'unread' in r else r.get('waiting')
+            if r.get('last_from_me') or not n:
                 continue                                # you wrote last, or already read on the phone
-            n = r.get('unread') or r.get('waiting') or 1
             where = CH_NAME.get(ch, ch)
             out.append({'title': 'Private message' if discreet else '🔒 ' + (r.get('name') or 'Private contact'),
                         'body': ('%d new private message%s on %s' % (n, '' if n == 1 else 's', where)) if discreet
@@ -3426,6 +3577,12 @@ def do_action(action, p):
         return ctx_action(p)
     if action == 'task_suggest':
         return task_suggest(p)
+    if action == 'mail_translate':
+        return mail_translate(p)
+    if action == 'reply_translate':
+        return reply_translate(p)
+    if action == 'translate_pref':
+        return translate_pref(p)
     if action == 'compose_assist':
         return compose_assist(p)
     if action.startswith('meeting_'):
@@ -7030,6 +7187,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {'ok': True, **RUNNER.read_log(q.get('id', [''])[0], q.get('offset', ['0'])[0])})
             except (RunnerBad, ValueError) as e:
                 return self._send(400, {'ok': False, 'error': str(e)})
+        if a == 'translate_prefs':                       # Settings → Mailbox: the languages this person always translates
+            return self._send(200, {'ok': True, 'prefs': TRANSLATIONS.prefs(login), 'languages': _tr.LANGS, 'target': _person_language(login)})
         if a == 'sweep_offer':                           # the quiet row on Today – the owner's mail and subscription
             if login not in owner_logins():
                 return self._send(403, {'ok': False, 'error': 'Only the owner'})
@@ -7196,6 +7355,13 @@ class Handler(BaseHTTPRequestHandler):
                 bool(q.get('file') and _flagged_token(q['file'][0]))
             pics = pics and not nopics
             try:
+                def _tr_info(res, acc, addrs):          # Translate mail: the language (detected here) and what's allowed
+                    try:
+                        if FEAT.is_on('translate', login, _is_owner(login)):
+                            res['translate'] = translate_info(res, acc, list(addrs or []) + re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', res.get('from') or ''), login)
+                    except Exception as e:
+                        sys.stderr.write('%s translate info: %s\n' % (now_iso(), str(e)[:200]))
+                    return res
                 if q.get('file'):
                     try:
                         res = mailsearch.read(q['file'][0], pics)
@@ -7204,11 +7370,17 @@ class Handler(BaseHTTPRequestHandler):
                             res = mailsearch.read(q['file'][0], True)
                         res['remote'] = bool(res.pop('remote_pics', False))
                         res.update(pics=pics or always, pics_always=always)
-                        return self._send(200, {'ok': True, 'message': res})
+                        tk = q['file'][0][:500]
+                        try:
+                            fa = mailsearch.addresses_of(mailsearch._entry(tk))
+                        except Exception:
+                            fa = []
+                        return self._send(200, {'ok': True, 'message': _tr_info(res, str((mailsearch._TOK.get(tk) or {}).get('account') or ''), fa)})
                     except mailsearch.NotDownloaded as nd:      # not on disk: ask Mail for it
                         if not (nd.account and nd.mid):
                             raise
-                        return self._send(200, {'ok': True, 'message': message_preview(nd.account, nd.mid)})
+                        res = dict(message_preview(nd.account, nd.mid))
+                        return self._send(200, {'ok': True, 'message': _tr_info(res, nd.account, [])})
                 # on disk (nearly always): read Mail's own file here – instant, no AppleScript search through every
                 # mailbox (that could take minutes for an older mail and looked like a hang)
                 acc0, mid0 = q.get('account', [''])[0], q.get('id', [''])[0][:500]
@@ -7226,7 +7398,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = mailsearch.read(tok, True)
                     res['remote'] = bool(res.pop('remote_pics', False))
                     res.update(pics=pics or always, pics_always=always, file=tok)
-                    return self._send(200, {'ok': True, 'message': res})
+                    return self._send(200, {'ok': True, 'message': _tr_info(res, acc0, mailsearch.addresses_of(rp0))})
                 res = dict(message_preview(q.get('account', [''])[0], q.get('id', [''])[0]))
                 try:
                     path = mailsearch.path_for_mid(q.get('id', [''])[0])
@@ -7246,7 +7418,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     res['html'], res['remote'] = None, False
                 res.update(pics=pics, pics_always=always)
-                return self._send(200, {'ok': True, 'message': res})
+                return self._send(200, {'ok': True, 'message': _tr_info(res, q.get('account', [''])[0], addrs)})
             except mailsearch.SearchError as e:
                 return self._send(404, {'ok': False, 'error': str(e)})
             except Bad as e:

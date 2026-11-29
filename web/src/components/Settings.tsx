@@ -30,6 +30,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { SectionCard } from '@/components/Section'
+import { TranslateSettingsCard } from '@/components/Translate'
+import { On } from '@/components/Handles'
 import { useApp, type SettingsPage } from '@/lib/app'
 import type { Recipient, ScheduleSettings } from '@/lib/types'
 import { NativeSelect } from '@/components/ui/input'
@@ -71,7 +73,7 @@ const AREAS: Area[] = [
     intro: 'Your VIP lists from contacts.md. VIPs come first in digests and urgent checks, and the call agent marks their calls.' },
   { page: 'reminders', icon: Recurring, title: 'Reminders', line: 'Tasks that come back by themselves',
     intro: 'Rules like "every month on the 1st". The Mac mini adds the task to To do each time, with a push if you want one.' },
-  { page: 'mailbox', icon: Archive, title: 'Mailbox', line: 'Rules for cleaning up old mail',
+  { page: 'mailbox', icon: Archive, title: 'Mailbox', line: 'Cleaning up old mail, and translating mail',
     intro: 'Which mailboxes and how old. Cleanup suggests old mail with no relationship to you and moves it to a "Cleanup" folder only when you approve – never deleted.' },
   { page: 'bookkeeping', icon: Receipt, title: 'Bookkeeping', line: 'Where receipts and invoices may be forwarded',
     intro: 'Your closed list of recipients. Receipts are only ever forwarded to these addresses – never to an address found in a mail.' },
@@ -208,7 +210,7 @@ function SettingsPageView({ area }: { area: Area }) {
       : area.page === 'privacy' ? <><PrivacyCard /><OutboundCard /></>
       : area.page === 'vips' ? <VipsCard />
       : area.page === 'reminders' ? <RemindersCard />
-      : area.page === 'mailbox' ? <CleanupSettingsCard />
+      : area.page === 'mailbox' ? <><CleanupSettingsCard /><On f="translate"><TranslateSettingsCard /></On></>
       : area.page === 'bookkeeping' ? <RecipientsCard />
       : area.page === 'reports' ? <ReportsCard />
       : area.page === 'notifications' ? <CalmSetupCard />

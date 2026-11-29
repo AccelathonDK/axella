@@ -86,6 +86,7 @@ be reachable from the phone network, so it lives on Vercel and never calls into 
 | Out of office | `setup/ooo.py` | Away period, texts per mailbox, pushes the evening before / morning after, call agent away greeting |
 | Digest guard | `setup/digest_guard.py` | Pushes "digest missing" when a digest due by Settings → Schedule is 60 min late (quiet on days off and vacation) |
 | Sweep offer | `setup/sweep_offer.py` | Offers a sweep on Today in a gap of the schedule when something new has arrived (owner only, never a push); "In an hour" = a one-off sweep in `state/schedule.json` |
+| Translate mail | `setup/translate.py` | Detects a mail's language here; translates a mail or a reply with a tool-less Claude run (links swapped for markers, output checked); cache in `state/translations/`; private contacts and protected workplaces refused |
 | Voice sync | `setup/voice_sync.py` | Every 60 s fetches finished calls from the call agent → `calls/*.json` + push; every 6 h sends greetings and Contacts as number fingerprints + first name + VIP tier; writes the Call agent card's status |
 | Call agent | repo `axella-voice` (Vercel) | Twilio webhook, live conversation with Claude Haiku, call summary, contact/greeting config – see section 4 |
 | Store | `setup/store.py` | SQLite index `state/axella.db`: digests + items (full-text search), calls, actions, runs – refreshed every 60 s from the files; items from protected workplaces metadata only |

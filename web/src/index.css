@@ -126,6 +126,8 @@
 .md-inline code { font-size: .82em; word-break: break-all; background: var(--muted); padding: 0 .25em; border-radius: 4px; }
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+/* iPhone zooms the page in on any text field under 16 px – and stays zoomed. Fields on touch screens are 16 px. */
+@media (pointer: coarse) { textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]), select { font-size: max(16px, 1em) !important } }
 .scroll-mt-sec { scroll-margin-top: calc(var(--top-h, 104px) + 8px); }
 
 /* slide-in menu */

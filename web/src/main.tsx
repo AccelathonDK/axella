@@ -28,6 +28,16 @@ if (standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
   window.addEventListener('pageshow', settle)
   window.addEventListener('orientationchange', () => setTimeout(settle, 300))
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(settle, 50) })
+  // the keyboard closing (a brief's text, Ask, a reply) leaves the same too-short viewport behind: the tab bar floats mid-
+  // screen and the header slides away. Measure again once the field loses focus and the keyboard has gone.
+  const typing = () => !!document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]')
+  document.addEventListener('focusout', () => setTimeout(() => { if (!typing()) settle() }, 350))
+  let vh = window.visualViewport?.height || 0
+  window.visualViewport?.addEventListener('resize', () => {
+    const h = window.visualViewport!.height
+    if (h > vh + 80 && !typing()) setTimeout(settle, 100)     // grew by a keyboard's height: it closed
+    vh = h
+  })
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
