@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Hourglass, X } from '@/components/ax-icons'
-import { API, Unreachable } from '@/lib/api'
+import { API, Unreachable, get, post } from '@/lib/api'
+import { alreadySaved, dropTap, onTaps, taps, type Tap } from '@/lib/taps'
 import { useApp } from '@/lib/app'
 import { MAX_AGE, onOutbox, outbox, unqueue, type Waiting } from '@/lib/outbox'
 
@@ -69,6 +70,52 @@ export function OutboxBar() {
             onClick={() => { unqueue(w.id); toast('Cancelled – the reply to ' + w.to + ' was not sent') }}><X className="size-4" />Cancel</button>
         </div>
       })}
+    </div>
+  </div>
+}
+
+/* Done / Later / Move / Delete tapped while the Mac mini didn't answer (lib/taps.ts): saved by themselves, oldest first,
+   once it answers – after reading its state, so a tap that did arrive (only the answer was lost) is not sent twice. */
+const TAP_WORD: Record<string, string> = { done: 'Done', snooze: 'Later', file: 'Move', trash: 'Delete' }
+export function TapsBar() {
+  const { ax } = useApp()
+  const [list, setList] = useState<Tap[]>(taps)
+  const [tick, setTick] = useState(0)
+  const busy = useRef(false)
+  useEffect(() => onTaps(setList), [])
+  useEffect(() => { if (!list.length) return; const t = setInterval(() => setTick(n => n + 1), 30000); return () => clearInterval(t) }, [list.length])   // and every 30 s while any wait
+  useEffect(() => {
+    if (!ax.apiOk || busy.current || !list.length) return
+    busy.current = true
+    ;(async () => {
+      let saved = 0
+      try {
+        const st = (await get<{ state: Record<string, any> }>('state')).state || {}
+        for (const t of taps()) {
+          if (alreadySaved(t, st)) { dropTap(t.id); saved++; continue }
+          try { await post(t.action, t.body); dropTap(t.id); saved++ }
+          catch (e: any) {
+            if (e instanceof Unreachable) break               // still down: next time it answers
+            dropTap(t.id)
+            toast.error(`Couldn't save ${TAP_WORD[t.action] || t.action}${t.body.title ? ' – ' + String(t.body.title).slice(0, 60) : ''}: ${e.message}`, { duration: 15000 })
+          }
+        }
+      } catch { /* the state couldn't be read: try again later */ }
+      if (saved) { await ax.refresh(['state']); toast.success(saved === 1 ? 'Your tap is saved on the Mac mini' : `${saved} taps saved on the Mac mini`, { description: 'They waited while it was not answering.' }) }
+      busy.current = false
+    })()
+  }, [ax.apiOk, list.length, tick])                       // eslint-disable-line react-hooks/exhaustive-deps
+  if (!list.length) return null
+  return <div role="status" aria-live="polite" data-taps=""
+    className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 flex justify-center px-4 lg:bottom-[calc(2.5rem+env(safe-area-inset-bottom))] lg:left-[248px]">
+    <div className="bg-card pointer-events-auto max-w-xl space-y-1.5 rounded-lg border px-4 py-3 text-sm shadow-lg">
+      {list.map(t => <div key={t.id} className="flex items-center gap-2.5" data-tap={t.action}>
+        <Hourglass className="text-dawn size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Not saved yet · <b className="font-semibold">{TAP_WORD[t.action] || t.action}</b>{t.body.title ? <span className="text-ink-3"> · {String(t.body.title)}</span> : null}</span>
+        <button className="text-ink-3 hover:text-ink inline-flex shrink-0 items-center gap-1" aria-label="Cancel this tap"
+          onClick={() => { dropTap(t.id); toast('Cancelled – not saved') }}><X className="size-4" />Cancel</button>
+      </div>)}
+      <div className="text-ink-3 text-xs">The Mac mini isn't answering – these are saved by themselves as soon as it does.</div>
     </div>
   </div>
 }

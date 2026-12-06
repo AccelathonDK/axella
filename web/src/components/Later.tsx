@@ -65,7 +65,7 @@ function LaterInner() {
     ? { account: it.account, message_id: it.message_id, channel: 'mail', sender: (it.from?.address || '').toLowerCase() } : { channel: it?.channel || '' }
   async function run(x: Later, key: string, fn: () => Promise<unknown>, ok: string) {
     setBusy(x.id + key)
-    try { await fn(); toast(ok); await ax.refresh(['state']); await load() }
+    try { const r: any = await fn(); if (!r?.result?.waiting) toast(ok); await ax.refresh(['state']); await load() }
     catch (e: any) { toast.error('Failed: ' + e.message) } finally { setBusy(null) }
   }
   const groups: [string, Later[]][] = []

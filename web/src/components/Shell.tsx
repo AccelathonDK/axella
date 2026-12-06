@@ -26,7 +26,7 @@ import { TripsIcon } from '@/components/Trips'
 import { InviteHost } from '@/components/Invite'
 import { ComposeHost, openCompose } from '@/components/Compose'
 import { TaskFromHost } from '@/components/TaskFromMail'
-import { OutboxBar } from '@/components/Outbox'
+import { OutboxBar, TapsBar } from '@/components/Outbox'
 import { ArchiveHost, openArchive } from '@/components/Projects'
 import { KnowledgeHost, KnowledgeIcon } from '@/components/Knowledge'
 import { NOTE_KEY, NoteHost, NoteIcon, useNoteShortcut } from '@/components/Notes'
@@ -522,6 +522,7 @@ export function Shell({ children, ctx, setCtx }: { children: ReactNode; ctx: Ctx
       <NewPrepHost />
       <InviteHost />
       <OutboxBar />
+      <TapsBar />
       <TaskFromHost />
       <ArchiveHost />
       <KnowledgeHost />

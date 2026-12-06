@@ -3,7 +3,8 @@ import { track } from '@/lib/report'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { profile, setProfile, type Profile } from '@/lib/profile'
 import { toast } from 'sonner'
-import { get, post } from '@/lib/api'
+import { Unreachable, get, post } from '@/lib/api'
+import { TAP_ACTIONS, onTaps, pendingHandled, queueTap, taps as waitingTaps, type Tap } from '@/lib/taps'
 import { archivePath, baseName, digestNames, isRegular, listDir, loadDigest, parseName } from '@/lib/data'
 import { isoDate } from '@/lib/utils'
 import type { Call, CallConfig, Digest, Doc, ItemState, Overrides, Project, Recipient, ScheduleInfo, Task, VendorRule } from '@/lib/types'
@@ -248,7 +249,17 @@ export function useAxella(): Ax {
     // a change to the calendar: every calendar view on the page reads Calendar again
     if (CAL_ACTIONS.has(action)) kinds = [...kinds, 'calendar']
     track('act', action)                                // the action's name only (Report a problem)
-    const r = await post(action, body)
+    let r: any
+    try { r = await post(action, body) }
+    catch (e) {
+      // Done / Later / Move / Delete while the Mac mini doesn't answer: kept on this device and saved by itself later
+      if (e instanceof Unreachable && TAP_ACTIONS.has(action) && body && typeof body === 'object' && (body as any).item_id) {
+        queueTap(action, body as Record<string, unknown>)
+        toast("Not saved yet – the Mac mini isn't answering", { description: 'Kept on this device and saved by itself as soon as it answers.', duration: 8000 })
+        return { ok: true, result: { waiting: true } }
+      }
+      throw e
+    }
     if (!r?.result?.queued) { await refresh(kinds); return r }
     // Mail/Calendar work runs in the background on the Mac mini – wait a little, then keep watching quietly
     const id = r.result.job as string
@@ -273,12 +284,15 @@ export function useAxella(): Ax {
     return { ok: true, result: { pending: true } }
   }, [refresh])
 
+  const [pending, setPending] = useState<Tap[]>(waitingTaps)
+  useEffect(() => onTaps(setPending), [])
   const isHandled = useCallback((id: string) => {
+    const p = pendingHandled(pending, id); if (p !== null) return p      // a tap waiting for the Mac mini counts already
     const s = state[id]; if (!s) return false
     if (s.status === 'done') return true
     if (s.status === 'snoozed') return new Date(s.until!) > new Date()
     return false
-  }, [state])
+  }, [state, pending])
 
   const select = useCallback(async (name: string) => {
     await show(name)

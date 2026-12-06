@@ -1,4 +1,6 @@
-import { purgeOutbox } from '@/lib/outbox'
+import { purgeOutbox as purgeReplies } from '@/lib/outbox'
+import { purgeTaps } from '@/lib/taps'
+const purgeOutbox = () => { purgeReplies(); purgeTaps() }   // this device isn't allowed any more: nothing of yours stays
 export const API = 'api/'
 /** No answer from the Axella service (no connection, or Tailscale Serve answered 502/503/504). The request may still
     have arrived – a send is only repeated with its send_id, which the Mac mini never sends twice (lib/outbox.ts). */

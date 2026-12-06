@@ -272,7 +272,7 @@ export function ActionBar({ it, handled, onCal, onPreview, onLeave, api, draftTe
     let gone = false
     try {
       const r: any = await fn()
-      if (!r?.result?.pending) toast(ok)
+      if (!r?.result?.pending && !r?.result?.waiting) toast(ok)   // waiting: the tap waits for the Mac mini (lib/taps.ts)
       gone = !!leave
       if (leave && onLeave) onLeave(leave); else if (leave) ax.refresh(['state'])
     } catch (e: any) { toast.error('Failed: ' + e.message) } finally { setBusy(null); if (!gone) lock.current = false }

@@ -347,6 +347,7 @@ export function CallRow({ c }: { c: Call }) {
   const t = new Date(c.started || ''), time = t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
   const day = t.toDateString() === new Date().toDateString() ? 'Today' : t.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
   const num = (c.from?.number || '').replace(/\s/g, ''), handled = ax.isHandled(c.id)
+  const stale = !handled && day !== 'Today' && ['p0', 'p1', 'p2'].includes(c.priority || '') && !isNaN(t.getTime())
   // Caller ID can be faked: the contact name is only "matches caller ID" unless the caller gave the same first name.
   // Records from before Nov 2026 (and demo calls) have no caller_id_match: show their name as before.
   const legacy = c.from?.caller_id_match === undefined
@@ -354,7 +355,7 @@ export function CallRow({ c }: { c: Call }) {
   const same = legacy || (!!contact && !!said && said.split(' ')[0].toLowerCase() === contact.split(' ')[0].toLowerCase())
   const shown = (legacy ? said : same ? contact : said || (contact ? contact + '?' : '')) || c.from?.number || ''
   const who = (legacy ? said : same ? contact : said || contact) || c.from?.number || ''
-  const run = async (a: string, body: any, msg: string, r: any[] = ['state']) => { try { await ax.act(a, body, r); toast(msg) } catch (e: any) { toast.error('Failed: ' + e.message) } }
+  const run = async (a: string, body: any, msg: string, r: any[] = ['state']) => { try { const x: any = await ax.act(a, body, r); if (!x?.result?.waiting) toast(msg) } catch (e: any) { toast.error('Failed: ' + e.message) } }
   return (
     <div className={cn('flex gap-3 px-4 py-3', handled && 'opacity-50')} style={{ ['--c' as any]: pc }}>
       <div className="bg-fjord-soft text-fjord flex size-9 shrink-0 items-center justify-center rounded-md"><PhoneIncoming className="size-[18px]" /></div>
@@ -362,7 +363,9 @@ export function CallRow({ c }: { c: Call }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-semibold">{shown || 'Unknown caller'}</span>
           {c.from?.tier === 'VIP' && <Badge variant="warning">{same ? 'VIP' : 'VIP?'}</Badge>}
-          <Badge variant="outline" style={{ color: pc, borderColor: pc }}>{c.urgent_claimed ? 'Caller says urgent' : pl}</Badge>
+          {/* the priority label ("Today" = answer today) must not make an older call look new: from an earlier day it is overdue */}
+          {stale ? <Badge variant="destructive" data-call-overdue="">Overdue</Badge>
+            : <Badge variant="outline" style={{ color: pc, borderColor: pc }}>{c.urgent_claimed ? 'Caller says urgent' : pl}</Badge>}
           {c.demo && <Badge variant="secondary">Demo</Badge>}
         </div>
         <div className="text-muted-foreground text-xs">{day} {time} · {dur(c.duration_s)}{shown !== c.from?.number && c.from?.number ? ' · ' + c.from.number : ''}{c.context ? ' · ' + c.context : ''}</div>
